@@ -1,4 +1,3 @@
-
 name: Build Vulkan A610 Custom
 
 on:
@@ -15,9 +14,6 @@ jobs:
     steps:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-          log-accepted-android-sdk-licenses: false
 
       - name: Install build tools
         run: |
@@ -28,11 +24,11 @@ jobs:
             flex bison cmake zip \
             libdrm-dev glslang-tools
 
-          python3 -m venv "$HOME/mesa-venv"
-          "$HOME/mesa-venv/bin/pip" install \
-            meson mako pyyaml packaging
-
-          echo "$HOME/mesa-venv/bin" >> "$GITHUB_PATH"
+          python3 -m venv mesa-venv
+          source mesa-venv/bin/activate
+          pip install --upgrade pip
+          pip install meson mako pyyaml packaging
+          echo "$PWD/mesa-venv/bin" >> "$GITHUB_PATH"
 
       - name: Download Mesa source
         run: |
@@ -52,7 +48,7 @@ jobs:
           cat > android.ini <<EOF
           [binaries]
           c = ['$BIN/aarch64-linux-android34-clang', '-march=armv8-a']
-          cpp = ['$BIN/aarch64-linux-android34-clang++', '-march=armv8-a', '-static-libstdc++']
+          cpp = ['$BIN/aarch64-linux-android34-clang++', '-march=armv8-a', '-static-libstdc++', '-Wno-error=c++11-narrowing']
           ar = '$BIN/llvm-ar'
           strip = '$BIN/llvm-strip'
           c_ld = 'lld'
@@ -95,8 +91,8 @@ jobs:
           cat > output/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "Vulkan A610 Custom V2",
-            "description": "Experimental ARMv8-A KGSL build",
+            "name": "Vulkan A610 Custom V2 FIX",
+            "description": "Experimental ARMv8-A KGSL build for Adreno 610",
             "author": "A610 Custom",
             "packageVersion": "2",
             "vendor": "Mesa",
@@ -107,12 +103,12 @@ jobs:
           EOF
 
           cd output
-          zip -9 ../Vulkan_A610_Custom_V2.zip \
+          zip -9 ../Vulkan_A610_Custom_V2_FIX.zip \
             meta.json libvulkan_freedreno.so
 
       - name: Upload driver
         uses: actions/upload-artifact@v4
         with:
-          name: Vulkan-A610-Custom-V2
-          path: Vulkan_A610_Custom_V2.zip
+          name: Vulkan-A610-Custom-V2-FIX
+          path: Vulkan_A610_Custom_V2_FIX.zip
           if-no-files-found: error
