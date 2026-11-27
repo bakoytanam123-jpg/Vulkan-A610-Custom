@@ -12,9 +12,6 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install build tools
         run: |
           sudo apt-get update
@@ -30,25 +27,26 @@ jobs:
           pip install meson mako pyyaml packaging
           echo "$PWD/mesa-venv/bin" >> "$GITHUB_PATH"
 
-      - name: Download Mesa source
+      - name: Prepare Android NDK
         run: |
-          git clone --depth 1 \
-            --branch mesa-25.3.0 \
-            https://gitlab.freedesktop.org/mesa/mesa.git
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          NDK="$SDK/ndk/27.2.12479018"
 
-      - name: Prepare Android compiler
-        run: |
-          sdkmanager "ndk;27.2.12479018"
+          if [ ! -d "$NDK" ]; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+              "ndk;27.2.12479018"
+          fi
 
-          NDK="${ANDROID_HOME}/ndk/27.2.12479018"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
           test -x "$BIN/aarch64-linux-android34-clang"
 
+          echo "NDK_BIN=$BIN" >> "$GITHUB_ENV"
+
           cat > android.ini <<EOF
           [binaries]
           c = ['$BIN/aarch64-linux-android34-clang', '-march=armv8-a']
-          cpp = ['$BIN/aarch64-linux-android34-clang++', '-march=armv8-a', '-static-libstdc++', '-Wno-error=c++11-narrowing']
+          cpp = ['$BIN/aarch64-linux-android34-clang++', '-march=armv8-a', '-static-libstdc++', '-Wno-c++11-narrowing']
           ar = '$BIN/llvm-ar'
           strip = '$BIN/llvm-strip'
           c_ld = 'lld'
@@ -64,7 +62,13 @@ jobs:
           needs_exe_wrapper = true
           EOF
 
-      - name: Build custom Vulkan driver
+      - name: Download Mesa source
+        run: |
+          git clone --depth 1 \
+            --branch mesa-25.3.0 \
+            https://gitlab.freedesktop.org/mesa/mesa.git
+
+      - name: Configure Vulkan driver
         run: |
           meson setup build mesa \
             --cross-file "$PWD/android.ini" \
@@ -80,7 +84,22 @@ jobs:
             -Dllvm=disabled \
             -Dstrip=true
 
-          ninja -C build
+      - name: Compile Vulkan driver
+        run: |
+          ninja -C build -j 4 > build.log 2>&1 || {
+            grep -n "error:" build.log | tail -n 50
+            tail -n 50 build.log
+            exit 1
+          }
+
+      - name: Verify Vulkan library
+        run: |
+          LIB="build/src/freedreno/vulkan/libvulkan_freedreno.so"
+
+          test -s "$LIB"
+          file "$LIB"
+          "$NDK_BIN/llvm-readelf" -h "$LIB"
+          "$NDK_BIN/llvm-readelf" -d "$LIB"
 
       - name: Create driver ZIP
         run: |
@@ -91,10 +110,10 @@ jobs:
           cat > output/meta.json <<'EOF'
           {
             "schemaVersion": 1,
-            "name": "Vulkan A610 Custom V2 FIX",
-            "description": "Experimental ARMv8-A KGSL build for Adreno 610",
+            "name": "Vulkan A610 Custom V3",
+            "description": "Experimental Mesa Turnip ARMv8-A KGSL",
             "author": "A610 Custom",
-            "packageVersion": "2",
+            "packageVersion": "3",
             "vendor": "Mesa",
             "driverVersion": "25.3.0",
             "minApi": 34,
@@ -103,12 +122,22 @@ jobs:
           EOF
 
           cd output
-          zip -9 ../Vulkan_A610_Custom_V2_FIX.zip \
+          zip -9 ../Vulkan_A610_Custom_V3.zip \
             meta.json libvulkan_freedreno.so
 
-      - name: Upload driver
+      - name: Upload Vulkan driver
         uses: actions/upload-artifact@v4
         with:
-          name: Vulkan-A610-Custom-V2-FIX
-          path: Vulkan_A610_Custom_V2_FIX.zip
+          name: Vulkan-A610-Custom-V3
+          path: Vulkan_A610_Custom_V3.zip
           if-no-files-found: error
+
+      - name: Upload diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Diagnostic
+          path: |
+            build.log
+            build/meson-logs/meson-log.txt
+          if-no-files-found: ignore
