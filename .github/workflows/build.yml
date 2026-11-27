@@ -1,0 +1,96 @@
+
+name: Build Vulkan A610 Custom
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git clang ninja-build \
+            pkg-config python3-pip \
+            flex bison cmake zip \
+            libdrm-dev glslang-tools
+          pip install meson mako pyyaml packaging
+
+      - name: Download Mesa source
+        run: |
+          git clone --depth 1 \
+            --branch mesa-25.3.0 \
+            https://gitlab.freedesktop.org/mesa/mesa.git
+
+      - name: Prepare Android compiler
+        run: |
+          NDK="${ANDROID_HOME}/ndk/27.2.12479018"
+          if [ ! -d "$NDK" ]; then
+            sdkmanager "ndk;27.2.12479018"
+          fi
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cat > android.ini <<EOF
+          [binaries]
+          c = ['$BIN/aarch64-linux-android34-clang', '-march=armv8-a']
+          cpp = ['$BIN/aarch64-linux-android34-clang++', '-march=armv8-a', '-static-libstdc++']
+          ar = '$BIN/llvm-ar'
+          strip = '$BIN/llvm-strip'
+          c_ld = 'lld'
+          cpp_ld = 'lld'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          EOF
+
+      - name: Build custom Vulkan driver
+        run: |
+          meson setup build mesa \
+            --cross-file "$PWD/android.ini" \
+            -Dbuildtype=release \
+            -Dplatforms=android \
+            -Dplatform-sdk-version=34 \
+            -Dandroid-stub=true \
+            -Dandroid-libbacktrace=disabled \
+            -Dgallium-drivers= \
+            -Dvulkan-drivers=freedreno \
+            -Dfreedreno-kmds=kgsl \
+            -Degl=disabled \
+            -Dllvm=disabled \
+            -Dstrip=true
+          ninja -C build
+
+      - name: Create driver ZIP
+        run: |
+          mkdir output
+          cp build/src/freedreno/vulkan/libvulkan_freedreno.so output/
+          cat > output/meta.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "name": "Vulkan A610 Custom V1",
+            "description": "Experimental ARMv8-A KGSL build",
+            "author": "A610 Custom",
+            "packageVersion": "1",
+            "vendor": "Mesa",
+            "driverVersion": "25.3.0",
+            "minApi": 34,
+            "libraryName": "libvulkan_freedreno.so"
+          }
+          EOF
+          cd output
+          zip -9 ../Vulkan_A610_Custom_V1.zip \
+            meta.json libvulkan_freedreno.so
+
+      - name: Upload driver
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vulkan-A610-Custom
+          path: Vulkan_A610_Custom_V1.zip
